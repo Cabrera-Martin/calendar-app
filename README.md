@@ -1,16 +1,30 @@
-# React + Vite
+# Quick Add Event
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A single-page app that turns a plain-language event description (English or Spanish) into a Google Calendar "add event" link.
 
-Currently, two official plugins are available:
+Type something like:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```
+CONSULTA 28/04/26 - 19:15hs. en Clinica Setiembre
+Dentist appointment at 3pm on the 18th
+reunion mañana a las 15hs en la oficina
+```
 
-## React Compiler
+It parses a title, date, time, and location, shows an editable preview, and generates a `calendar.google.com/calendar/render` link that opens Google Calendar with the fields pre-filled.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Stack
 
-## Expanding the ESLint configuration
+React + Vite. No backend — parsing happens entirely client-side in [`src/lib/eventParser.js`](src/lib/eventParser.js).
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Development
+
+```
+npm install
+npm run dev
+```
+
+## Build
+
+```
+npm run build
+```
