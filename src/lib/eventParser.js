@@ -11,6 +11,79 @@ const MONTH_NAME_RE = "jan\\w*|feb\\w*|mar\\w*|apr\\w*|may|jun\\w*|jul\\w*|aug\\
 const DAY_ES_RE = "lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo";
 const DAY_EN_RE = "monday|tuesday|wednesday|thursday|friday|saturday|sunday";
 
+// Spoken hour words, for voice input — speech recognition often transcribes numbers as words
+// ("diecinueve", "twenty") instead of digits, especially in compound phrases like "y cuarto".
+const NUM_WORDS = {
+  cero:0, una:1, uno:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9,
+  diez:10, once:11, doce:12, trece:13, catorce:14, quince:15,
+  dieciseis:16, "dieciséis":16, diecisiete:17, dieciocho:18, diecinueve:19,
+  veinte:20, veintiuno:21, veintiuna:21, veintidos:22, "veintidós":22, veintitres:23, "veintitrés":23,
+  zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9,
+  ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16,
+  seventeen:17, eighteen:18, nineteen:19, twenty:20,
+};
+const NUM_WORD_RE = Object.keys(NUM_WORDS).sort((a, b) => b.length - a.length).join("|");
+const HOUR_TOKEN_RE = `(?:\\d{1,2}|${NUM_WORD_RE})`;
+
+// Phrase source strings, shared between parsing (match) and title cleanup (global replace).
+const QUARTER_PAST_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+y\\s+cuarto\\b(?:\\s*(am|pm))?`;
+const HALF_PAST_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+y\\s+media\\b(?:\\s*(am|pm))?`;
+const QUARTER_TO_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+menos\\s+cuarto\\b(?:\\s*(am|pm))?`;
+const OCLOCK_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+en\\s+punto\\b(?:\\s*(am|pm))?`;
+const QUARTER_PAST_EN_SRC = `\\b(?:at\\s+)?quarter\\s+past\\s+(${HOUR_TOKEN_RE})\\b(?:\\s*(am|pm))?`;
+const HALF_PAST_EN_SRC = `\\b(?:at\\s+)?half\\s+past\\s+(${HOUR_TOKEN_RE})\\b(?:\\s*(am|pm))?`;
+const QUARTER_TO_EN_SRC = `\\b(?:at\\s+)?quarter\\s+to\\s+(${HOUR_TOKEN_RE})\\b(?:\\s*(am|pm))?`;
+const AMPM_SRC = `\\b(${HOUR_TOKEN_RE})(?::(\\d{2}))?\\s*(am|pm)\\b`;
+const HS_SRC = `\\b(${HOUR_TOKEN_RE})\\s*(?:hs|hrs|horas?)\\.?`;
+const A_LAS_SRC = `\\ba\\s+las?\\s+(${HOUR_TOKEN_RE})(?::(\\d{2}))?\\b`;
+
+function resolveHourToken(tok) {
+  const t = tok.toLowerCase();
+  const h = /^\d+$/.test(t) ? parseInt(t, 10) : NUM_WORDS[t];
+  return h % 24;
+}
+
+// Applies am/pm only to a 1-12 hour; a spoken 24h-scale hour ("diecinueve") is left as-is,
+// so a redundant trailing "pm" on it (bilingual speakers sometimes tack one on) is a no-op.
+function applyMeridiem(hour, meridiem) {
+  if (!meridiem) return hour;
+  let h = hour;
+  if (meridiem === "pm" && h >= 1 && h <= 11) h += 12;
+  if (meridiem === "am" && h === 12) h = 0;
+  return h;
+}
+
+function fromHourMinuteMeridiem(hourTok, meridiem, min) {
+  return { h: applyMeridiem(resolveHourToken(hourTok), meridiem), min };
+}
+
+function fromHourMeridiemMinusQuarter(hourTok, meridiem) {
+  const h = applyMeridiem(resolveHourToken(hourTok), meridiem);
+  return { h: (h + 23) % 24, min: 45 };
+}
+
+// Checked before the plain 24h-colon fallback: phrases here are unambiguous even without a colon.
+function parseSpokenTimeStrong(lower) {
+  let m;
+  if ((m = lower.match(new RegExp(QUARTER_PAST_ES_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[2], 15);
+  if ((m = lower.match(new RegExp(QUARTER_PAST_EN_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[2], 15);
+  if ((m = lower.match(new RegExp(HALF_PAST_ES_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[2], 30);
+  if ((m = lower.match(new RegExp(HALF_PAST_EN_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[2], 30);
+  if ((m = lower.match(new RegExp(OCLOCK_ES_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[2], 0);
+  if ((m = lower.match(new RegExp(QUARTER_TO_ES_SRC, "i")))) return fromHourMeridiemMinusQuarter(m[1], m[2]);
+  if ((m = lower.match(new RegExp(QUARTER_TO_EN_SRC, "i")))) return fromHourMeridiemMinusQuarter(m[1], m[2]);
+  if ((m = lower.match(new RegExp(AMPM_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[3], m[2] ? parseInt(m[2], 10) : 0);
+  return null;
+}
+
+// Lower-confidence fallbacks: a bare hour with no meridiem, disambiguated only by "hs"/"horas" or "a las".
+function parseSpokenTimeWeak(lower) {
+  let m;
+  if ((m = lower.match(new RegExp(HS_SRC, "i")))) return fromHourMinuteMeridiem(m[1], null, 0);
+  if ((m = lower.match(new RegExp(A_LAS_SRC, "i")))) return fromHourMinuteMeridiem(m[1], null, m[2] ? parseInt(m[2], 10) : 0);
+  return null;
+}
+
 function stripTime(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
@@ -40,11 +113,19 @@ function stripDateTimePhrases(text) {
     .replace(/\b(tomorrow|ma[ñn]ana|today|hoy)\b/gi, "")
     .replace(/\bat\s+\d{1,2}:\d{2}\s*hs\.?/gi, "")
     .replace(/\bat\s+\d{1,2}\s*hs\.?/gi, "")
-    .replace(/\bat\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, "")
+    .replace(new RegExp(`\\bat\\s+${AMPM_SRC}`, "gi"), "")
     .replace(/\bat\s+\d{1,2}:\d{2}\b/gi, "")
     .replace(/\d{1,2}:\d{2}\s*hs\.?/gi, "")
-    .replace(/\b\d{1,2}\s*hs\.?/gi, "")
-    .replace(/\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, "")
+    .replace(new RegExp(QUARTER_PAST_ES_SRC, "gi"), "")
+    .replace(new RegExp(QUARTER_PAST_EN_SRC, "gi"), "")
+    .replace(new RegExp(HALF_PAST_ES_SRC, "gi"), "")
+    .replace(new RegExp(HALF_PAST_EN_SRC, "gi"), "")
+    .replace(new RegExp(OCLOCK_ES_SRC, "gi"), "")
+    .replace(new RegExp(QUARTER_TO_ES_SRC, "gi"), "")
+    .replace(new RegExp(QUARTER_TO_EN_SRC, "gi"), "")
+    .replace(new RegExp(AMPM_SRC, "gi"), "")
+    .replace(new RegExp(HS_SRC, "gi"), "")
+    .replace(new RegExp(A_LAS_SRC, "gi"), "")
     .replace(/\d{1,2}:\d{2}\b/g, "")
     .replace(/\b(a\s+la|a\s+las)\b/gi, "");
 }
@@ -136,32 +217,27 @@ export function parseEvent(text, referenceDate = new Date()) {
   if (!date) date = today;
 
   // --- TIME PARSING ---
-  // 24h with hs: "19:15hs" or "19:15 hs"
+  // 24h with hs: "19:15hs" or "19:15 hs" — exact, highest confidence.
   const militaryHsMatch = lower.match(/\b(\d{1,2}):(\d{2})\s*hs\.?\b/);
-  // 12h: "2pm", "2:30pm"
-  const ampmMatch = lower.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
   // 24h plain: "19:15"
   const militaryMatch = lower.match(/\b(\d{1,2}):(\d{2})\b/);
-  // Spanish hour-only + hs: "15hs", "a las 15 hs"
-  const hsOnlyMatch = lower.match(/\b(\d{1,2})\s*hs\.?\b/);
+
+  const formatHM = ({ h, min }) => `${String(h).padStart(2,"0")}:${String(min).padStart(2,"0")}`;
 
   if (militaryHsMatch) {
     time = `${String(parseInt(militaryHsMatch[1])).padStart(2,"0")}:${militaryHsMatch[2]}`;
-  } else if (ampmMatch) {
-    let h = parseInt(ampmMatch[1]);
-    const m = parseInt(ampmMatch[2] || "0");
-    if (ampmMatch[3] === "pm" && h !== 12) h += 12;
-    if (ampmMatch[3] === "am" && h === 12) h = 0;
-    time = `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}`;
-  } else if (militaryMatch) {
-    const h = parseInt(militaryMatch[1]);
-    if (h >= 0 && h <= 23) {
-      time = `${String(h).padStart(2,"0")}:${militaryMatch[2]}`;
-    }
-  } else if (hsOnlyMatch) {
-    const h = parseInt(hsOnlyMatch[1]);
-    if (h >= 0 && h <= 23) {
-      time = `${String(h).padStart(2,"0")}:00`;
+  } else {
+    const strong = parseSpokenTimeStrong(lower);
+    if (strong) {
+      time = formatHM(strong);
+    } else if (militaryMatch) {
+      const h = parseInt(militaryMatch[1]);
+      if (h >= 0 && h <= 23) {
+        time = `${String(h).padStart(2,"0")}:${militaryMatch[2]}`;
+      }
+    } else {
+      const weak = parseSpokenTimeWeak(lower);
+      if (weak) time = formatHM(weak);
     }
   }
 
