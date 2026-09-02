@@ -25,15 +25,20 @@ const NUM_WORDS = {
 const NUM_WORD_RE = Object.keys(NUM_WORDS).sort((a, b) => b.length - a.length).join("|");
 const HOUR_TOKEN_RE = `(?:\\d{1,2}|${NUM_WORD_RE})`;
 
+// Spanish marks am/pm by time-of-day phrase rather than saying "am"/"pm": "de la mañana/madrugada"
+// (am-like), "de la tarde/noche" (pm-like). Captured as one group and normalized in normalizeMeridiem.
+const MERIDIEM_SRC = "(am|pm|de\\s+la\\s+ma[ñn]ana|de\\s+la\\s+madrugada|de\\s+la\\s+tarde|de\\s+la\\s+noche)\\b";
+
 // Phrase source strings, shared between parsing (match) and title cleanup (global replace).
-const QUARTER_PAST_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+y\\s+cuarto\\b(?:\\s*(am|pm))?`;
-const HALF_PAST_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+y\\s+media\\b(?:\\s*(am|pm))?`;
-const QUARTER_TO_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+menos\\s+cuarto\\b(?:\\s*(am|pm))?`;
-const OCLOCK_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+en\\s+punto\\b(?:\\s*(am|pm))?`;
+const QUARTER_PAST_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+y\\s+cuarto\\b(?:\\s*${MERIDIEM_SRC})?`;
+const HALF_PAST_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+y\\s+media\\b(?:\\s*${MERIDIEM_SRC})?`;
+const QUARTER_TO_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+menos\\s+cuarto\\b(?:\\s*${MERIDIEM_SRC})?`;
+const OCLOCK_ES_SRC = `\\b(${HOUR_TOKEN_RE})\\s+en\\s+punto\\b(?:\\s*${MERIDIEM_SRC})?`;
 const QUARTER_PAST_EN_SRC = `\\b(?:at\\s+)?quarter\\s+past\\s+(${HOUR_TOKEN_RE})\\b(?:\\s*(am|pm))?`;
 const HALF_PAST_EN_SRC = `\\b(?:at\\s+)?half\\s+past\\s+(${HOUR_TOKEN_RE})\\b(?:\\s*(am|pm))?`;
 const QUARTER_TO_EN_SRC = `\\b(?:at\\s+)?quarter\\s+to\\s+(${HOUR_TOKEN_RE})\\b(?:\\s*(am|pm))?`;
-const AMPM_SRC = `\\b(${HOUR_TOKEN_RE})(?::(\\d{2}))?\\s*(am|pm)\\b`;
+// General "<hour>[:mm] <meridiem>" — covers digit/word am/pm and Spanish "de la tarde"-style phrases.
+const HOUR_MERIDIEM_SRC = `\\b(${HOUR_TOKEN_RE})(?::(\\d{2}))?\\s*${MERIDIEM_SRC}`;
 const HS_SRC = `\\b(${HOUR_TOKEN_RE})\\s*(?:hs|hrs|horas?)\\.?`;
 const A_LAS_SRC = `\\ba\\s+las?\\s+(${HOUR_TOKEN_RE})(?::(\\d{2}))?\\b`;
 
@@ -43,9 +48,20 @@ function resolveHourToken(tok) {
   return h % 24;
 }
 
+// Collapses "am"/"pm"/"de la mañana"/"de la tarde"/etc down to plain "am" or "pm".
+function normalizeMeridiem(raw) {
+  if (!raw) return null;
+  const t = raw.toLowerCase();
+  if (t === "am" || t === "pm") return t;
+  if (t.includes("tarde") || t.includes("noche")) return "pm";
+  if (t.includes("mañana") || t.includes("manana") || t.includes("madrugada")) return "am";
+  return null;
+}
+
 // Applies am/pm only to a 1-12 hour; a spoken 24h-scale hour ("diecinueve") is left as-is,
 // so a redundant trailing "pm" on it (bilingual speakers sometimes tack one on) is a no-op.
-function applyMeridiem(hour, meridiem) {
+function applyMeridiem(hour, meridiemRaw) {
+  const meridiem = normalizeMeridiem(meridiemRaw);
   if (!meridiem) return hour;
   let h = hour;
   if (meridiem === "pm" && h >= 1 && h <= 11) h += 12;
@@ -72,7 +88,7 @@ function parseSpokenTimeStrong(lower) {
   if ((m = lower.match(new RegExp(OCLOCK_ES_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[2], 0);
   if ((m = lower.match(new RegExp(QUARTER_TO_ES_SRC, "i")))) return fromHourMeridiemMinusQuarter(m[1], m[2]);
   if ((m = lower.match(new RegExp(QUARTER_TO_EN_SRC, "i")))) return fromHourMeridiemMinusQuarter(m[1], m[2]);
-  if ((m = lower.match(new RegExp(AMPM_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[3], m[2] ? parseInt(m[2], 10) : 0);
+  if ((m = lower.match(new RegExp(HOUR_MERIDIEM_SRC, "i")))) return fromHourMinuteMeridiem(m[1], m[3], m[2] ? parseInt(m[2], 10) : 0);
   return null;
 }
 
@@ -110,10 +126,9 @@ function stripDateTimePhrases(text) {
     .replace(new RegExp(`\\b(?:${DAY_EN_RE})\\s+\\d{1,2}\\b`, "gi"), "")
     .replace(new RegExp(`\\b(${DAY_ES_RE})\\b`, "gi"), "")
     .replace(new RegExp(`\\b(next\\s+)?(${DAY_EN_RE})\\b`, "gi"), "")
-    .replace(/\b(tomorrow|ma[ñn]ana|today|hoy)\b/gi, "")
     .replace(/\bat\s+\d{1,2}:\d{2}\s*hs\.?/gi, "")
     .replace(/\bat\s+\d{1,2}\s*hs\.?/gi, "")
-    .replace(new RegExp(`\\bat\\s+${AMPM_SRC}`, "gi"), "")
+    .replace(new RegExp(`\\bat\\s+${HOUR_MERIDIEM_SRC}`, "gi"), "")
     .replace(/\bat\s+\d{1,2}:\d{2}\b/gi, "")
     .replace(/\d{1,2}:\d{2}\s*hs\.?/gi, "")
     .replace(new RegExp(QUARTER_PAST_ES_SRC, "gi"), "")
@@ -123,9 +138,12 @@ function stripDateTimePhrases(text) {
     .replace(new RegExp(OCLOCK_ES_SRC, "gi"), "")
     .replace(new RegExp(QUARTER_TO_ES_SRC, "gi"), "")
     .replace(new RegExp(QUARTER_TO_EN_SRC, "gi"), "")
-    .replace(new RegExp(AMPM_SRC, "gi"), "")
+    .replace(new RegExp(HOUR_MERIDIEM_SRC, "gi"), "")
     .replace(new RegExp(HS_SRC, "gi"), "")
     .replace(new RegExp(A_LAS_SRC, "gi"), "")
+    // Runs after the "de la mañana/tarde/noche" phrases above are already consumed, so this
+    // only catches genuine standalone "tomorrow"/"mañana"/"today"/"hoy".
+    .replace(/\b(tomorrow|ma[ñn]ana|today|hoy)\b/gi, "")
     .replace(/\d{1,2}:\d{2}\b/g, "")
     .replace(/\b(a\s+la|a\s+las)\b/gi, "");
 }
@@ -152,8 +170,10 @@ export function parseEvent(text, referenceDate = new Date()) {
   const namedMonthMatch = lower.match(new RegExp(
     `(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_NAME_RE})|(${MONTH_NAME_RE})\\s+(\\d{1,2})(?:st|nd|rd|th)?`, "i"
   ));
-  const tomorrowMatch = /\b(tomorrow|ma[ñn]ana)\b/.test(lower);
-  const todayMatch = /\b(today|hoy)\b/.test(lower);
+  // Strip "de la mañana" (in the morning) first so it isn't mistaken for the relative-day word "mañana" (tomorrow).
+  const lowerForRelativeDay = lower.replace(/\bde\s+la\s+(?:ma[ñn]ana|madrugada|tarde|noche)\b/gi, "");
+  const tomorrowMatch = /\b(tomorrow|ma[ñn]ana)\b/.test(lowerForRelativeDay);
+  const todayMatch = /\b(today|hoy)\b/.test(lowerForRelativeDay);
   // English ordinal: "the 18th"
   const ordinalMatch = lower.match(/(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/);
   // Spanish day name only
