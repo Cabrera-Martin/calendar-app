@@ -1,11 +1,28 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import "./App.css";
 import { parseEvent, buildCalendarURL } from "./lib/eventParser";
+import { useVoiceInput } from "./lib/useVoiceInput";
+
+const VOICE_LANGS = { es: "es-AR", en: "en-US" };
 
 export default function App() {
   const [input, setInput] = useState("");
   const [status, setStatus] = useState("idle");
   const [parsed, setParsed] = useState(null);
+  const [voiceLang, setVoiceLang] = useState(() => localStorage.getItem("voiceLang") || "es");
+
+  const handleVoiceResult = useCallback(transcript => {
+    setInput(transcript);
+    setParsed(parseEvent(transcript));
+    setStatus("preview");
+  }, []);
+
+  const voice = useVoiceInput({ lang: VOICE_LANGS[voiceLang], onResult: handleVoiceResult });
+
+  function selectVoiceLang(l) {
+    setVoiceLang(l);
+    localStorage.setItem("voiceLang", l);
+  }
 
   function handleParse() {
     if (!input.trim()) return;
@@ -50,6 +67,34 @@ export default function App() {
               placeholder="CONSULTA 28/04/26 - 19:15hs. en Clinica Setiembre"
               autoFocus
             />
+
+            {voice.supported && (
+              <div className="voice-row">
+                <div className="lang-toggle">
+                  <button
+                    className={`lang-btn${voiceLang === "es" ? " active" : ""}`}
+                    onClick={() => selectVoiceLang("es")}
+                  >
+                    ES
+                  </button>
+                  <button
+                    className={`lang-btn${voiceLang === "en" ? " active" : ""}`}
+                    onClick={() => selectVoiceLang("en")}
+                  >
+                    EN
+                  </button>
+                </div>
+                <button
+                  className={`mic-btn${voice.listening ? " listening" : ""}`}
+                  onClick={() => (voice.listening ? voice.stop() : voice.start())}
+                  type="button"
+                >
+                  🎤 {voice.listening ? "Listening…" : "Speak"}
+                </button>
+              </div>
+            )}
+            {voice.error && <p className="voice-error">{voice.error}</p>}
+
             <button className="btn btn-primary" onClick={handleParse} disabled={!input.trim()}>
               Parse Event →
             </button>
